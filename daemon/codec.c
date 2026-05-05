@@ -2757,6 +2757,18 @@ static tc_code packet_dtmf(struct codec_ssrc_handler *ch, struct codec_ssrc_hand
 	else if (packet->payload->len >= sizeof(struct telephone_event_payload)) {
 		struct telephone_event_payload *dtmf = (void *) packet->payload->s;
 		struct codec_handler *h = input_ch->handler;
+
+		/* RTPEX compatibility: for MASK mode, rewrite incoming RFC2833
+		 * event immediately so every downstream path (passthrough and
+		 * generated duplicates) sees the replacement digit. */
+		if (block_dtmf == BLOCK_DTMF_DTMF) {
+			int repl_code = dtmf_code_from_char(mp->media->monologue->dtmf_digit);
+			ilogs(transcoding, LOG_INFO, "RTPEX compatibility: replacing received DTMF event %u with %u",
+					dtmf->event, repl_code);
+			if (repl_code >= 0 && repl_code <= 15)
+				dtmf->event = repl_code;
+		}
+	
 		// fudge up TS and duration values
 		uint64_t duration = (uint64_t) h->source_pt.clock_rate * h->source_pt.ptime / 1000;
 		uint64_t ts = packet->ts + ntohs(dtmf->duration) - duration;
@@ -2839,7 +2851,7 @@ static tc_code packet_dtmf_dup(struct codec_ssrc_handler *ch, struct codec_ssrc_
 
 	tc_code ret = TCC_OK;
 
-	if (block_dtmf == BLOCK_DTMF_DROP)
+	if (block_dtmf == BLOCK_DTMF_DROP || is_dtmf_replace_mode(block_dtmf))
 		{ }
 	else // pass through
 		ret = packet_dtmf_fwd(ch, input_ch, packet, mp);
